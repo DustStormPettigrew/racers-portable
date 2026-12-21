@@ -242,9 +242,19 @@ BOOL ReadFile(
 	MiniwinPhaseScope phase(MINIWIN_PHASE_FILE_IO);
 	MiniwinSlowOpLog slowLog("ReadFile", "");
 
-	size_t read = SDL_ReadIO(static_cast<MiniwinFileHandle*>(handle)->stream, lpBuffer, nNumberOfBytesToRead);
+	SDL_IOStream* stream = static_cast<MiniwinFileHandle*>(handle)->stream;
+	size_t read = SDL_ReadIO(stream, lpBuffer, nNumberOfBytesToRead);
 	if (lpNumberOfBytesRead) {
 		*lpNumberOfBytesRead = (DWORD) read;
+	}
+
+	// Like Win32, succeed with a short count at end of file but fail on a read error. Streamed
+	// web data can fail mid-file (the WASMFS fetch backend turns a failed range request into
+	// EBADF); reporting success left the music streamer, which never checks the byte count,
+	// decoding its previous 16 KB chunk over and over (#28). On failure it restarts the track.
+	if (read < nNumberOfBytesToRead && SDL_GetIOStatus(stream) == SDL_IO_STATUS_ERROR) {
+		SDL_LogWarn(LOG_CATEGORY_MINIWIN, "ReadFile: %s", SDL_GetError());
+		return FALSE;
 	}
 
 	return TRUE;
