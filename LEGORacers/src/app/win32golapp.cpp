@@ -147,7 +147,12 @@ void Win32GolApp::Destroy()
 
 	if (m_hWnd) {
 		SDL_Window* window = AppWindow(m_hWnd);
-		MiniwinApp_RunOnMainThread([window]() { SDL_DestroyWindow(window); });
+		// Release the render backend before its window: SDL_GPU can only free the swapchain and
+		// surface of a window that still exists (#14).
+		MiniwinApp_RunOnMainThread([window]() {
+			MiniwinBackend_Shutdown();
+			SDL_DestroyWindow(window);
+		});
 		m_hWnd = 0;
 	}
 

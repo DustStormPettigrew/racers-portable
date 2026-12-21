@@ -276,8 +276,6 @@ static MiniwinRenderBackend* g_backend;
 // The window the backend is bound to (for life). Kept so the renderer-switch relaunch can
 // read the live fullscreen/windowed state.
 static SDL_Window* g_backendWindow;
-// Whether this copy of miniwin created g_backend (and so deletes it on shutdown).
-static bool g_backendOwned;
 
 // On desktop miniwin is linked into both LEGORacers and the GolDP shared library, so these
 // statics exist twice. The intro movies present through LEGORacers' copy and the game draws
@@ -296,7 +294,6 @@ static MiniwinRenderBackend* AdoptSharedBackend()
 		if (g_backend) {
 			g_backendWindow =
 				static_cast<SDL_Window*>(SDL_GetPointerProperty(props, c_sharedBackendWindowProperty, nullptr));
-			g_backendOwned = false;
 		}
 	}
 	return g_backend;
@@ -348,7 +345,6 @@ MiniwinRenderBackend* MiniwinBackend_Acquire(SDL_Window* p_window, int p_width, 
 		SDL_LogError(LOG_CATEGORY_MINIWIN, "render backend failed to initialize");
 	}
 	else {
-		g_backendOwned = true;
 		SDL_PropertiesID props = SDL_GetGlobalProperties();
 		SDL_SetPointerProperty(props, c_sharedBackendProperty, g_backend);
 		SDL_SetPointerProperty(props, c_sharedBackendWindowProperty, p_window);
@@ -361,16 +357,23 @@ MiniwinRenderBackend* MiniwinBackend_Get()
 	return AdoptSharedBackend();
 }
 
+// Must run while the backend's window still exists: SDL_GPU releases the swapchain and
+// surface through the window's properties, so releasing a destroyed window is silently skipped
+// and the swapchain images, semaphores, fence and VkSurfaceKHR leak (#14). Either miniwin copy
+// may call this, whichever one created the backend: the shared property is the owner of record.
+// The delete runs the creating module's virtual destructor, so that module must still be loaded.
 void MiniwinBackend_Shutdown()
 {
-	if (g_backend && g_backendOwned) {
-		SDL_PropertiesID props = SDL_GetGlobalProperties();
+	SDL_PropertiesID props = SDL_GetGlobalProperties();
+	MiniwinRenderBackend* shared =
+		static_cast<MiniwinRenderBackend*>(SDL_GetPointerProperty(props, c_sharedBackendProperty, nullptr));
+	if (shared) {
 		SDL_ClearProperty(props, c_sharedBackendProperty);
 		SDL_ClearProperty(props, c_sharedBackendWindowProperty);
-		delete g_backend;
+		delete shared;
 	}
 	g_backend = nullptr;
-	g_backendOwned = false;
+	g_backendWindow = nullptr;
 }
 
 // --- Backend registry: one selectable "display driver" per compiled backend ---
